@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+run.log
+run.err.log
+calibration.json
+tools/rife_models/
+test_bat.bat
+cam_*.png
+trail_*.png
+rel_*.png

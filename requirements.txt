@@ -1,0 +1,8 @@
+opencv-python
+numpy
+flask
+av
+sounddevice
+pygrabber
+# 可选：AI 补帧（--ai-fill / config.json 里 ai_fill=true 时需要）
+# rife-ncnn-vulkan-python-tntwise
