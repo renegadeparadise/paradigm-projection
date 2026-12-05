@@ -18,8 +18,11 @@ import os
 import threading
 import time
 
-# 缺口判定：相邻帧采集时刻差超过此值视为缺帧（60fps 正常间隔 11/22ms）
-GAP_MIN_S = 0.034
+# 缺口判定：相邻帧 PTS 差超过此值视为缺帧。
+# 90Hz 屏采 60fps 的正常节拍是 11/22ms 交替；漏一个采集槽 = 33.3ms，
+# 阈值必须落在 (22.2, 33.3) 之间——之前定 34ms 恰好把最常见的
+# "漏一拍"全部漏检，只有更严重的中断才会触发补帧
+GAP_MIN_S = 0.026
 # 超过此时长的缺口不补（内容变化太大，插值必糊）——交给定格兜底
 GAP_MAX_S = 0.50
 # 单缺口最多补几帧（长缺口用半分辨率推理，核显每次 ~40-60ms，缓冲期 3s 内算完）
@@ -135,8 +138,9 @@ class GapFiller(threading.Thread):
             q = list(cap._queue)
         if len(q) < 2:
             return
-        # 只扫尾部最近 ~2s：更早的缺口已临近上屏，补也来不及
-        tail = q[-121:]
+        # 扫整条队列（几百项比较，开销可忽略）：越靠尾部离上屏越远，
+        # 补帧时间越充裕；队首附近的缺口若还没处理也已临近死线
+        tail = q[-240:]
         for (seq_a, ts_a, img_a), (seq_b, ts_b, img_b) in zip(tail, tail[1:]):
             gap = ts_b - ts_a
             if not (GAP_MIN_S < gap < GAP_MAX_S) or seq_a in self._seen:

@@ -100,6 +100,11 @@ class ScrcpyClient(threading.Thread):
         self.gap_events = 0
         self.max_gap_ms = 0.0
         self._last_frame_wall = None
+        # PTS 域真缺口（>26ms）：设备采集时刻轴上的缺帧，与网络/解码抖动无关，
+        # 是 AI 补帧应该覆盖的目标；与 gap_events（到达时刻）对照可区分
+        # "设备没采到"和"路上堵了"
+        self.pts_gaps = 0
+        self._last_frame_pts = None
         self.server_log = deque(maxlen=200)
         self._pts_delay = None
         self._stop = threading.Event()
@@ -123,6 +128,14 @@ class ScrcpyClient(threading.Thread):
                 self._proc.kill()
             except Exception:
                 pass
+        # 兜底杀设备端服务端：PC 侧 adb 进程被杀不保证设备侧 app_process 退出，
+        # 残留进程会占用 localabstract:scrcpy 导致下次启动采集 0fps
+        try:
+            subprocess.run([self.adb_path, "-s", self.serial, "shell",
+                            "pkill -f 'com.genymobile.scrcpy.Serve[r]' || true"],
+                           capture_output=True, timeout=10)
+        except Exception:
+            pass
         try:
             subprocess.run([self.adb_path, "-s", self.serial, "forward",
                             "--remove", f"tcp:{self.port}"],
@@ -258,6 +271,13 @@ class ScrcpyClient(threading.Thread):
 
     # ---------------- 内部 ----------------
     def _start_server(self):
+        # 清理设备上残留的 scrcpy 服务端：异常退出（拔线/强杀 adb）会留下
+        # 僵尸 app_process 占用 localabstract:scrcpy，新客户端连上即被关闭
+        # （表现为采集 0fps + "socket closed"）。[r] 写法防止 pkill 匹配到
+        # 携带同样字符串的 adb shell 自身。
+        subprocess.run([self.adb_path, "-s", self.serial, "shell",
+                        "pkill -f 'com.genymobile.scrcpy.Serve[r]' || true"],
+                       capture_output=True, timeout=10)
         subprocess.run([self.adb_path, "-s", self.serial, "push",
                         self.jar_path, REMOTE_JAR],
                        capture_output=True, timeout=60, check=False)
@@ -282,7 +302,9 @@ class ScrcpyClient(threading.Thread):
             "send_device_meta=false",
             "send_stream_meta=true",
             "send_frame_meta=true",
-            "power_on=false",
+            # 连接时唤醒设备：屏幕熄灭启动会采到全黑/0fps（stay_awake 只能
+            # 保持亮屏，不能唤醒已熄灭的屏幕）；已在游玩时无副作用
+            "power_on=true",
             "cleanup=false",
             # 采集期间保持屏幕常亮：息屏=采集 0fps，直播中途休眠就是断流
             "stay_awake=true",
@@ -378,7 +400,9 @@ class ScrcpyClient(threading.Thread):
             threading.Thread(target=self._decode_loop, daemon=True).start()
             self._video_loop()
         except Exception as e:
-            self.last_error = str(e)
+            # 主动停止时 socket 被 stop() 关闭，读循环报 EOFError 属正常退出
+            if not self._stop.is_set():
+                self.last_error = str(e)
         finally:
             self.stop()
 
@@ -475,6 +499,10 @@ class ScrcpyClient(threading.Thread):
                                 if gap_ms > self.max_gap_ms:
                                     self.max_gap_ms = gap_ms
                         self._last_frame_wall = time.time()
+                        if self._last_frame_pts is not None:
+                            if frame_ts - self._last_frame_pts > 0.026:
+                                self.pts_gaps += 1
+                        self._last_frame_pts = frame_ts
                         self._cond.notify_all()
                     n += 1
                     dt = now - t0

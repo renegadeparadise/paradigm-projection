@@ -211,6 +211,16 @@ class TouchListener(threading.Thread):
                     self.store.last_error = str(e)
             time.sleep(1.0)
 
+    def _kill_stale(self):
+        """清理设备上残留的 getevent 进程：异常退出后僵尸会继续占用事件流，
+        重连后出现两路重复上报（轨迹画两遍）。[t] 写法防 pkill 自匹配。"""
+        try:
+            subprocess.run([self.adb_path, "-s", self.serial, "shell",
+                            "pkill -f 'geteven[t]' || true"],
+                           capture_output=True, timeout=10)
+        except Exception:
+            pass
+
     def _detect_pc_ip(self):
         """从设备 wlan0 的 IP 反推 PC 在同网段的局域网 IP。"""
         out = subprocess.run(
@@ -228,6 +238,7 @@ class TouchListener(threading.Thread):
 
     # ---- WiFi 直连通道：getevent -t | nc <PC_IP>，与视频流物理隔离 ----
     def _listen_wifi(self):
+        self._kill_stale()
         pc_ip = self.pc_ip or self._detect_pc_ip()
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -269,6 +280,7 @@ class TouchListener(threading.Thread):
 
     # ---- USB 通道（兜底）：adb shell getevent -t 数字输出 ----
     def _listen_usb(self):
+        self._kill_stale()
         cmd = [self.adb_path, "-s", self.serial, "shell",
                "getevent", "-t", self.device_path]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,

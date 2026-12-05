@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:#000}</style>
+<body><script>
+const c = document.createElement('canvas'); document.body.appendChild(c);
+const x = c.getContext('2d');
+function rs(){c.width=innerWidth;c.height=innerHeight} rs(); onresize=rs;
+let t0 = performance.now();
+(function loop(t){
+  const s = (t - t0) / 1000;
+  x.fillStyle = '#101018'; x.fillRect(0,0,c.width,c.height);
+  for (let i = 0; i < 24; i++) {
+    const px = c.width  * (0.5 + 0.45 * Math.sin(s * (1.1 + i * 0.13) + i));
+    const py = c.height * (0.5 + 0.45 * Math.cos(s * (1.7 + i * 0.11) + i * 2));
+    x.fillStyle = `hsl(${(s * 60 + i * 37) % 360},90%,60%)`;
+    x.beginPath(); x.arc(px, py, 30 + 20 * Math.sin(s * 3 + i), 0, 7); x.fill();
+  }
+  x.fillStyle = '#fff'; x.font = '48px monospace';
+  x.fillText(s.toFixed(2), 30, 70);
+  requestAnimationFrame(loop);
+})(t0);
+</script>

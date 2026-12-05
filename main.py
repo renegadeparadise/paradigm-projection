@@ -635,7 +635,9 @@ def main():
                 if devmon.cpu_busy is not None:
                     dstat = (f"  设备CPU {devmon.cpu_busy:.0f}% 内核 {devmon.cpu_kernel:.0f}%"
                              f" 服务端 {devmon.server_cpu if devmon.server_cpu is not None else 0:.0f}%")
-                fstat = f"  AI补 {filler.filled} 迟 {filler.too_late}" if filler else ""
+                fstat = (f"  真缺口 {getattr(cap, 'pts_gaps', 0)}"
+                         f"  AI补 {filler.filled} 迟 {filler.too_late}" if filler else
+                         f"  真缺口 {getattr(cap, 'pts_gaps', 0)}")
                 print(f"[i] 采集 {cap.fps:.1f}fps / 合成 {n / dt_stat:.1f}fps"
                       f"  绘制 {draw_ms / n:.1f}ms 显示 {show_ms / n:.1f}ms 解码 {cap.decode_ms:.1f}ms"
                       f"  帧延迟 {frame_age_ms:.0f}ms 触摸延迟 {listener.last_delay_ms:.0f}ms"
