@@ -202,9 +202,6 @@ def _resample_chain(chain, cap=600):
     return out
 
 
-_released = {}   # tid -> 松手盖章时刻（防重复盖；1s 后过期）
-
-
 def _release_stamp(core, cv, hx, hy, now, W, H):
     """松手球：头部光球+光晕一次性盖进持久画布，随轨迹线性淡出。"""
     _splat_batch(core, [hx], [hy], [1.0], _make_halo_stamp(_HEAD_HALO_RAD))
@@ -300,6 +297,10 @@ def draw_touch_overlay(frame, touches, now, trail_seconds, sx=1.0, sy=1.0,
         live.add(tid)
         st = _states.get(tid)
         pts = t["points"]
+        if st is None and not t["active"]:
+            # 已结算的松手帧：snapshot 在 ripple 窗口内仍携带该手指的轨迹
+            # 尾巴，若照常重画会把尾端反复刷回全亮、对抗线性衰减——跳过
+            continue
         if st is None:
             chain = [(p[0], p[1] * hsx, p[2] * hsy) for p in pts]
             b0 = 0.0
@@ -346,28 +347,24 @@ def draw_touch_overlay(frame, touches, now, trail_seconds, sx=1.0, sy=1.0,
         _states[tid] = {"last_t": last[0], "last_xy": (last[1], last[2]),
                         "b": 1.0}
         # 头部：按住时光球（瞬态层，不进累积画布——否则旧头部衰减留鼓包）；
-        # 松手立刻把光球+光晕盖进持久画布，随轨迹线性淡出（只盖一次；
-        # 不能等 tid 从列表消失——那还有 ~100ms，会先留小点再突然闪大球）
+        # 松手立刻把光球+光晕盖进持久画布，随轨迹线性淡出。一次按下-松开
+        # 只盖一次：以"本帧开始时是否有该手指状态"为准（state 在本帧上面
+        # 刚被刷新过，必须用进入分支前取的 st 判断），盖完即弹出状态，
+        # 后续 lingering 帧被上面的 guard 跳过——不依赖冷却时间，
+        # 音游里同 tid 快速连点的第二次松手也能正常盖球。
         if t["active"]:
             heads.append((int(last[1]), int(last[2])))
-        elif tid not in _released:
-            _released[tid] = now
-            _release_stamp(core, cv, int(last[1]), int(last[2]), now, W, H)
+        elif st is not None:
             _states.pop(tid, None)
+            _release_stamp(core, cv, int(last[1]), int(last[2]), now, W, H)
 
     # 从列表里彻底消失的手指（没收到 active=False 就断了的情况）：
-    # 同样立刻盖松手球
+    # 同样立刻盖松手球（state 已随上面分支弹出，不会重复盖）
     for tid in list(_states):
         if tid not in live:
             st = _states.pop(tid)
-            if tid not in _released:
-                _released[tid] = now
-                _release_stamp(core, cv, int(st["last_xy"][0]),
-                               int(st["last_xy"][1]), now, W, H)
-
-    # 松手记录过期清理
-    for tid in [k for k, v in _released.items() if now - v > 1.0]:
-        del _released[tid]
+            _release_stamp(core, cv, int(st["last_xy"][0]),
+                           int(st["last_xy"][1]), now, W, H)
 
     # 批量盖章：整帧一次成型（分桶并集，相邻章不互相覆盖变暗）
     had_splat = False

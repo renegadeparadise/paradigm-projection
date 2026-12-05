@@ -360,7 +360,8 @@ def main():
     override = None
     override_for = None
     try:
-        with open("mapping.json", "r", encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "mapping.json"), "r", encoding="utf-8") as f:
             d = json.load(f)
         override = int(d["rotation_override"])
         override_for = int(d.get("detected_rotation", -1))
@@ -676,6 +677,8 @@ def main():
         listener.stop()
         cap.stop()
         poller.stop()
+        if filler is not None:
+            filler.stop()   # 通知 RIFE 子进程退出，避免 daemon 强杀残留/报错
         if pusher is not None:
             pusher.stop()
         if not args.no_local:

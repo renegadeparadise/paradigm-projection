@@ -113,7 +113,7 @@ class TouchStore:
                 t["points"].clear()
                 t["ended"] = None
             pts = t["points"]
-            # 距上次入轨不足 1/90s 的过密点直接丢弃，不增加信息量
+            # 距上次入轨不足 1/60s 的过密点直接丢弃，不增加信息量
             if pts and now - pts[-1][0] < self._min_dt:
                 return
             pts.append((now, x, y))

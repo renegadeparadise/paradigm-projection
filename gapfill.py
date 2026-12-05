@@ -70,6 +70,7 @@ class GapFiller(threading.Thread):
         self.filled = 0        # 已塞回的合成帧总数（统计）
         self.too_late = 0      # 算完时已错过上屏时刻的次数
         self.init_error = None
+        self._dead = False     # 子进程推理出错后封禁：不再向死管道发数据
         self._seen = set()     # 已处理缺口的左端 seq
         self._stop = threading.Event()
         self._proc = None
@@ -80,9 +81,19 @@ class GapFiller(threading.Thread):
         self._stop.set()
         try:
             if self._conn is not None:
-                self._conn.send(None)
+                self._conn.send(None)   # 通知子进程退出循环
         except Exception:
             pass
+        if self._proc is not None:
+            try:
+                self._proc.join(timeout=3)
+            except Exception:
+                pass
+            if self._proc.is_alive():
+                try:
+                    self._proc.terminate()   #  graceful 失败再强杀
+                except Exception:
+                    pass
 
     def _ensure_proc(self):
         if self._ready:
@@ -98,6 +109,7 @@ class GapFiller(threading.Thread):
                 self._ready = True
             else:
                 self.init_error = payload
+                self._dead = True      # 模型加载失败：不再重试
         return self._ready
 
     def run(self):
@@ -110,9 +122,15 @@ class GapFiller(threading.Thread):
 
     def _scan_once(self):
         cap = self.cap
+        if self._dead:
+            self._stop.wait(1.0)
+            return
         if not self._ensure_proc():
             self._stop.wait(1.0)
             return
+        # seq 单调递增且只扫尾部，旧的不会再出现：定期清空防缓慢泄漏
+        if len(self._seen) > 20000:
+            self._seen.clear()
         with cap._cond:
             q = list(cap._queue)
         if len(q) < 2:
@@ -127,7 +145,8 @@ class GapFiller(threading.Thread):
             k = int(round(gap * self.fps)) - 1
             # 算力配额：单进程推理吞吐有限，目标有效 ~30fps（每缺口 1-3 帧），
             # 持续断流时保证每次补帧都赶得上死线，而不是补一堆全迟到
-            k = min(MAX_FILL, k, max(1, int(gap * 30)))
+            # （round 而非 int：0.1*30=2.9999… 被 int 截断会少补一帧）
+            k = min(MAX_FILL, k, max(1, int(round(gap * 30))))
             if k < 1:
                 continue
             # 上屏死线：左端帧的放送时刻；算完必须早于此
@@ -137,13 +156,20 @@ class GapFiller(threading.Thread):
     def _fill(self, seq_a, ts_a, img_a, ts_b, img_b, k, deadline):
         fracs = [i / (k + 1) for i in range(1, k + 1)]  # 理想相对时刻
         scale = 1 if k <= FULL_RES_MAX_K else 2
-        self._conn.send((img_a, img_b, fracs, scale))
+        try:
+            self._conn.send((img_a, img_b, fracs, scale))
+        except (BrokenPipeError, OSError):
+            # 子进程已死（推理异常退出）：封禁补帧，别每 50ms 向死管道发数据
+            self._dead = True
+            self.init_error = "RIFE 子进程连接中断"
+            return
         # 死线前等结果；子进程推理期间主循环完全不受影响（GIL 隔离）
         while time.time() < deadline:
             if self._conn.poll(0.05):
                 tag, outs = self._conn.recv()
                 if tag != "ok":
                     self.init_error = outs
+                    self._dead = True
                     return
                 break
         else:
